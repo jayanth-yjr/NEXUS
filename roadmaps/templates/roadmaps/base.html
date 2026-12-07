@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}NEXUS{% endblock %}</title>
+  {% block extra_head %}{% endblock %}
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 2rem 1rem; color: #172033; }
+    header, .row { align-items: center; display: flex; justify-content: space-between; gap: 1rem; }
+    header { border-bottom: 1px solid #d8deea; margin-bottom: 2rem; padding-bottom: 1rem; }
+    a { color: #155eef; }
+    input, button { font: inherit; padding: .55rem; }
+    input { box-sizing: border-box; max-width: 100%; }
+    label { display: block; font-weight: 600; margin-top: 1rem; }
+    button { cursor: pointer; margin-top: 1rem; }
+    .card { border: 1px solid #d8deea; border-radius: .5rem; margin: 1rem 0; padding: 1rem; }
+    .messages, .errorlist { color: #a12622; }
+    pre { background: #f4f6fa; overflow-wrap: anywhere; padding: 1rem; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="{% url 'dashboard' %}"><strong>NEXUS</strong></a>
+    {% if user.is_authenticated %}
+      <div class="row">
+        <span>{{ user.username }}</span>
+        <form method="post" action="{% url 'logout' %}">
+          {% csrf_token %}
+          <button type="submit">Log out</button>
+        </form>
+      </div>
+    {% endif %}
+  </header>
+  {% if messages %}
+    <ul class="messages">
+      {% for message in messages %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% block content %}{% endblock %}
+</body>
+</html>

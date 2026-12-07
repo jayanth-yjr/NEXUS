@@ -1,76 +1,71 @@
-# imports
 import os
-from langchain_groq import ChatGroq
-from langchain_community.tools import DuckDuckGoSearchRun
-from crewai import Agent, Task, Crew, Process, LLM
-from crewai.tools import BaseTool
 
 
-# configuration
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-if not GROQ_API_KEY:
-    raise ValueError("Please set the GROQ_API_KEY environment variable")
-MY_LLM = LLM(
-    model='groq/llama-3.3-70b-versatile', 
-    api_key=GROQ_API_KEY,
-)
+def generate_roadmap(topic: str, duration_months: int) -> str:
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY is not configured.")
 
-# MY_LLM = ChatGroq(
-#     groq_api_key=GROQ_API_KEY,
-#     model="llama3-70b-8192"
-# )
+    from crewai import Agent, Crew, LLM, Process, Task
+    from crewai.tools import BaseTool
+    from langchain_community.tools import DuckDuckGoSearchRun
 
-# define a custom tool
-class SearchTool(BaseTool):
-    name: str = "search"
-    description: str = "Useful for searching the internet about 2025 and 2026 tech trends."
+    class SearchTool(BaseTool):
+        name: str = "web search"
+        description: str = "Search the web for current information on the requested topic."
 
-    def _run(self, query: str) -> str:
-        try:
+        def _run(self, query: str) -> str:
             return DuckDuckGoSearchRun().run(query)
-        except Exception as e:
-            return f"Search failed: {e}"
 
-search_tool = SearchTool()
+    llm = LLM(
+        model=os.getenv("GROQ_MODEL", "groq/llama-3.3-70b-versatile"),
+        api_key=api_key,
+    )
+    researcher = Agent(
+        role="Research analyst",
+        goal="Find current, useful developments about {topic} and cite their source URLs.",
+        backstory="You are a careful analyst who distinguishes evidence from speculation.",
+        tools=[SearchTool()],
+        llm=llm,
+        max_iter=3,
+        verbose=False,
+    )
+    strategist = Agent(
+        role="Learning roadmap architect",
+        goal="Create a realistic, actionable learning plan for {topic}.",
+        backstory="You are an experienced engineering educator.",
+        llm=llm,
+        max_iter=3,
+        verbose=False,
+    )
+    research_task = Task(
+        description=(
+            "Research current developments in {topic}. Prioritize recent, reliable sources "
+            "and include a source URL for each important claim."
+        ),
+        expected_output="A concise research brief with key findings and source URLs.",
+        agent=researcher,
+    )
+    roadmap_task = Task(
+        description=(
+            "Using the research brief, create a {duration_months}-month learning roadmap "
+            "for {topic}. Include monthly goals, weekly activities, and a practical project. "
+            "Keep references to the source URLs in the final answer."
+        ),
+        expected_output="A structured month-by-month roadmap with weekly activities and sources.",
+        agent=strategist,
+    )
+    crew = Crew(
+        agents=[researcher, strategist],
+        tasks=[research_task, roadmap_task],
+        process=Process.sequential,
+        verbose=False,
+    )
+    result = crew.kickoff(
+        inputs={"topic": topic, "duration_months": duration_months}
+    )
+    return str(getattr(result, "raw", result))
 
-# define agents
-researcher = Agent(
-    role="Tech trends analyst",
-    goal="Identify the 5 most significant tech breakthroughs of 2025",
-    backstory="You are an expert tech journalist with an eye for industry-shifting tech.",
-    tools=[search_tool],
-    llm=MY_LLM,
-    max_iter=3,
-    verbose=True
-)
 
-strategist = Agent(
-    role="Career Success Architect",
-    goal="Create a 2026 learning roadmap based on 2025 trends",
-    backstory="You are a senior engineering manager who knows how to stay relevant.",
-    llm=MY_LLM,
-    max_iter=3,
-    verbose=True
-)
-
-# tasks
-task1 = Task(
-    description="Research 2025 tech trends in AI and software industry",
-    expected_output='A list of top 5 breakthroughs with a brief explanation of why they matter.',
-    agent=researcher
-)
-task2 = Task(
-    description="Based on the research provided, create a 3-month roadmap for a dev to master these skills in Q1 2026.",
-    expected_output='A month-by-month learning plan with specific topics and project ideas.',
-    agent=strategist
-)
-
-# Assemble the crew
-nexus_crew = Crew(
-    agents=[researcher, strategist],
-    tasks=[task1, task2],
-    process=Process.sequential
-)   
-
-result = nexus_crew.kickoff()
-print(result)
+if __name__ == "__main__":
+    print(generate_roadmap("AI and software engineering", 3))

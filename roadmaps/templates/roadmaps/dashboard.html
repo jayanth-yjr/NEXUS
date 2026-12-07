@@ -1,0 +1,26 @@
+{% extends "roadmaps/base.html" %}
+{% block title %}Your roadmaps · NEXUS{% endblock %}
+{% block content %}
+  <h1>Your learning roadmaps</h1>
+  <section class="card">
+    <h2>Create a roadmap</h2>
+    <p>Choose a topic and duration. Research and generation run in the background.</p>
+    <form method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button type="submit">Generate roadmap</button>
+    </form>
+  </section>
+  <h2>Recent requests</h2>
+  {% for run in runs %}
+    <article class="card">
+      <div class="row">
+        <a href="{% url 'roadmap-detail' run.pk %}"><strong>{{ run.topic }}</strong></a>
+        <span>{{ run.get_status_display }}</span>
+      </div>
+      <small>{{ run.duration_months }} month{{ run.duration_months|pluralize }} · {{ run.created_at }}</small>
+    </article>
+  {% empty %}
+    <p>Your generated roadmaps will appear here.</p>
+  {% endfor %}
+{% endblock %}
