@@ -216,3 +216,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local environment and container state
+.env.*
+!.env.example
+postgres_data/

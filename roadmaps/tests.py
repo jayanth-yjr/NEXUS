@@ -1,9 +1,11 @@
+from datetime import date
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import Client, TestCase
 from django.urls import reverse
 
+from .agent import generate_roadmap
 from .models import RoadmapRun
 from .tasks import generate_roadmap_task
 
@@ -38,22 +40,51 @@ class RoadmapWebTests(TestCase):
 
     @patch("roadmaps.views.generate_roadmap_task.delay")
     def test_submitted_roadmap_is_owned_by_logged_in_user(self, enqueue):
-        response = self.client.post(
-            reverse("dashboard"),
-            {"topic": "AI agents", "duration_months": 3},
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse("dashboard"),
+                {
+                    "topic": "AI agents",
+                    "duration_months": 3,
+                    "experience_level": "beginner",
+                    "hours_per_week": 8,
+                },
+            )
 
         run = RoadmapRun.objects.get()
         self.assertRedirects(response, reverse("roadmap-detail", args=[run.pk]))
         self.assertEqual(run.user, self.user)
         self.assertEqual(run.status, RoadmapRun.Status.QUEUED)
+        self.assertEqual(run.experience_level, RoadmapRun.ExperienceLevel.BEGINNER)
+        self.assertEqual(run.hours_per_week, 8)
         enqueue.assert_called_once_with(run.pk)
 
     @patch("roadmaps.views.generate_roadmap_task.delay")
     def test_invalid_duration_does_not_enqueue_job(self, enqueue):
         response = self.client.post(
             reverse("dashboard"),
-            {"topic": "AI agents", "duration_months": 13},
+            {
+                "topic": "AI agents",
+                "duration_months": 13,
+                "experience_level": "intermediate",
+                "hours_per_week": 5,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(RoadmapRun.objects.exists())
+        enqueue.assert_not_called()
+
+    @patch("roadmaps.views.generate_roadmap_task.delay")
+    def test_invalid_weekly_hours_do_not_enqueue_job(self, enqueue):
+        response = self.client.post(
+            reverse("dashboard"),
+            {
+                "topic": "AI agents",
+                "duration_months": 3,
+                "experience_level": "intermediate",
+                "hours_per_week": 41,
+            },
         )
 
         self.assertEqual(response.status_code, 200)
@@ -62,13 +93,19 @@ class RoadmapWebTests(TestCase):
 
     @patch("roadmaps.views.generate_roadmap_task.delay", side_effect=ConnectionError)
     def test_unavailable_queue_is_reported_and_saved(self, enqueue):
-        response = self.client.post(
-            reverse("dashboard"),
-            {"topic": "AI agents", "duration_months": 3},
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse("dashboard"),
+                {
+                    "topic": "AI agents",
+                    "duration_months": 3,
+                    "experience_level": "intermediate",
+                    "hours_per_week": 5,
+                },
+            )
 
         run = RoadmapRun.objects.get()
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 302)
         self.assertEqual(run.status, RoadmapRun.Status.FAILED)
         self.assertIn("queue is unavailable", run.error_message)
 
@@ -99,6 +136,22 @@ class RoadmapWebTests(TestCase):
         self.assertEqual(run.status, RoadmapRun.Status.COMPLETED)
         self.assertEqual(run.result, "A tested roadmap")
 
+    @patch("roadmaps.tasks.generate_roadmap")
+    def test_worker_does_not_regenerate_completed_run(self, generate):
+        run = RoadmapRun.objects.create(
+            user=self.user,
+            topic="AI agents",
+            duration_months=3,
+            status=RoadmapRun.Status.COMPLETED,
+            result="Previously completed",
+        )
+
+        generate_roadmap_task.run(run.pk)
+
+        generate.assert_not_called()
+        run.refresh_from_db()
+        self.assertEqual(run.result, "Previously completed")
+
     @patch("roadmaps.tasks.generate_roadmap", side_effect=RuntimeError("provider details"))
     def test_worker_marks_failed_without_persisting_provider_error(self, generate):
         run = RoadmapRun.objects.create(
@@ -107,9 +160,60 @@ class RoadmapWebTests(TestCase):
             duration_months=3,
         )
 
-        with self.assertRaises(RuntimeError):
-            generate_roadmap_task.run(run.pk)
+        generate_roadmap_task.push_request(retries=generate_roadmap_task.max_retries)
+        try:
+            with self.assertRaises(RuntimeError):
+                generate_roadmap_task.run(run.pk)
+        finally:
+            generate_roadmap_task.pop_request()
 
         run.refresh_from_db()
         self.assertEqual(run.status, RoadmapRun.Status.FAILED)
         self.assertNotIn("provider details", run.error_message)
+        self.assertEqual(run.attempts, generate_roadmap_task.max_retries + 1)
+
+    def test_readiness_endpoint_reports_database_available(self):
+        response = self.client.get(reverse("ready"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertJSONEqual(response.content, {"status": "ok"})
+
+
+class RoadmapAgentTests(TestCase):
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("crewai.Crew")
+    @patch("crewai.LLM")
+    @patch("crewai.Agent")
+    @patch("crewai.Task")
+    def test_workflow_personalizes_roadmap_inputs(
+        self, task_class, agent_class, llm_class, crew_class
+    ):
+        from types import SimpleNamespace
+
+        crew_class.return_value.kickoff.return_value = SimpleNamespace(raw="A roadmap")
+
+        result = generate_roadmap("  AI agents  ", 2, "beginner", 6)
+
+        self.assertEqual(result, "A roadmap")
+        crew_class.return_value.kickoff.assert_called_once()
+        inputs = crew_class.return_value.kickoff.call_args.kwargs["inputs"]
+        self.assertEqual(
+            inputs,
+            {
+                "topic": "AI agents",
+                "duration_months": 2,
+                "experience_level": "beginner",
+                "hours_per_week": 6,
+                "current_date": date.today().isoformat(),
+            },
+        )
+
+    @patch.dict("os.environ", {}, clear=True)
+    def test_workflow_requires_provider_key(self):
+        with self.assertRaisesRegex(RuntimeError, "GROQ_API_KEY"):
+            generate_roadmap("AI agents", 2)
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    def test_workflow_rejects_empty_topic(self):
+        with self.assertRaisesRegex(ValueError, "topic"):
+            generate_roadmap("   ", 2)

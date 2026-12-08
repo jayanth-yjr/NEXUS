@@ -12,7 +12,7 @@
     </form>
   </section>
   <h2>Recent requests</h2>
-  {% for run in runs %}
+  {% for run in page %}
     <article class="card">
       <div class="row">
         <a href="{% url 'roadmap-detail' run.pk %}"><strong>{{ run.topic }}</strong></a>
@@ -23,4 +23,17 @@
   {% empty %}
     <p>Your generated roadmaps will appear here.</p>
   {% endfor %}
+  {% if page.has_other_pages %}
+    <nav aria-label="Roadmap pages" class="row">
+      {% if page.has_previous %}
+        <a href="?page={{ page.previous_page_number }}">Newer requests</a>
+      {% else %}
+        <span></span>
+      {% endif %}
+      <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}
+        <a href="?page={{ page.next_page_number }}">Older requests</a>
+      {% endif %}
+    </nav>
+  {% endif %}
 {% endblock %}

@@ -9,6 +9,10 @@
   <p><a href="{% url 'dashboard' %}">← Back to roadmaps</a></p>
   <h1>{{ run.topic }}</h1>
   <p>{{ run.duration_months }} month{{ run.duration_months|pluralize }} · {{ run.get_status_display }}</p>
+  <p>{{ run.get_experience_level_display }} · {{ run.hours_per_week }} hours per week</p>
+  {% if run.attempts > 1 %}
+    <p>Generation attempt {{ run.attempts }}</p>
+  {% endif %}
   {% if run.status == "completed" %}
     <pre>{{ run.result }}</pre>
   {% elif run.status == "failed" %}
